@@ -12,6 +12,7 @@ import { NavLink } from "@/components/nav-link";
 import { TagLink } from "@/components/tag-link";
 import { isInView } from "@/lib/board";
 import type { View } from "@/lib/board";
+import { hasServerDatabase } from "@/lib/environment";
 import type { DragData } from "./drag-board";
 import { History } from "./history";
 import { NewListInput } from "./new-list-input";
@@ -88,7 +89,7 @@ export function Sidebar() {
       )}
 
       <div className="mt-auto grid gap-2">
-        <BackendSwitch />
+        {hasServerDatabase && <BackendSwitch />}
         <Drawer
           label="SQL履歴"
           side="right"
@@ -117,8 +118,8 @@ function DropTarget({ data, children }: { data: DragData; children: ReactNode })
 }
 
 const BACKENDS = [
-  { path: "/", name: "サーバー" },
-  { path: "/browser", name: "このブラウザ" },
+  { path: "/", name: "このブラウザ" },
+  { path: "/server", name: "サーバー" },
 ];
 
 function BackendSwitch() {

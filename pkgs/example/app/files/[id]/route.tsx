@@ -1,8 +1,10 @@
 import type { Rows } from "react-pure-db";
 import { getDatabase } from "@/db/database";
 import { Attachment } from "@/db/models";
+import { hasServerDatabase } from "@/lib/environment";
 
 export async function GET(_request: Request, { params }: RouteContext<"/files/[id]">) {
+  if (!hasServerDatabase) return new Response("Not Found", { status: 404 });
   const { id } = await params;
   const database = getDatabase();
   const attachment: Rows["attachments"] | undefined = database.first(<Attachment.Query where={{ id: Number(id) }} />);

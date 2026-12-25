@@ -3,6 +3,9 @@
   "private": true,
   "license": "WTFPL",
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "generate": "react-pure-db generate db/models.tsx db/rows.gen.d.ts",
     "dev": "pnpm generate && next dev -H localhost",

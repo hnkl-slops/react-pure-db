@@ -70,7 +70,7 @@ export async function deleteAttachment(id: number): Promise<ActionResult> {
 async function runWrite(write: (writes: Writes) => Promise<ActionResult>): Promise<ActionResult> {
   try {
     const result = await write(createWrites(getDatabase()));
-    revalidatePath("/");
+    revalidatePath("/server");
     return result;
   } catch (error) {
     if (error instanceof UserError) return { error: error.message };
