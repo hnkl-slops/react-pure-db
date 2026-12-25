@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Component, createContext, lazy, Suspense, use, useContext } from "react";
+import { Component, createContext, lazy, use, useContext } from "react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Collection, Column, Database, defineModel, mount, Table, Transaction, Unmount, useNow, useRows } from "../src/index.ts";
@@ -281,19 +281,10 @@ describe("waiting for promises", () => {
     expect(listNames()).toEqual(["loaded"]);
   });
 
-  test("the fallback of Suspense is never written", async () => {
+  test("a lazy component is waited for", async () => {
     const LazyList = lazy(async () => ({ default: () => <List name="lazy" /> }));
-    await db.commit(
-      <>
-        <Suspense fallback={<List name="fallback" />}>
-          <LoadedList name={resolveLater("loaded")} />
-        </Suspense>
-        <Suspense fallback={<List name="fallback" />}>
-          <LazyList />
-        </Suspense>
-      </>,
-    );
-    expect(listNames()).toEqual(["loaded", "lazy"]);
+    await db.commit(<LazyList />);
+    expect(listNames()).toEqual(["lazy"]);
   });
 
   test("rows are not deleted while their replacement is loading", async () => {

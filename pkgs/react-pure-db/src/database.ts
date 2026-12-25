@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import type { ReactElement, ReactNode } from "react";
 import type { Connection } from "./connection.ts";
-import type { HostNode } from "./elements.ts";
+import { hasPending } from "./elements.ts";
+import type { TreeNode } from "./elements.ts";
 import { isEqual } from "./equality.ts";
 import { Executor } from "./executor.ts";
 import type { WrittenRow } from "./executor.ts";
@@ -9,8 +10,10 @@ import { TransactionContext } from "./hooks.ts";
 import type { Model } from "./model.ts";
 import { isMounted } from "./mount.ts";
 import { parseQuery } from "./query.ts";
-import { renderToTree, Suspended } from "./renderer.ts";
-import type { RenderedTree } from "./renderer.ts";
+import { createProgress } from "./progress.ts";
+import type { Progress } from "./progress.ts";
+import { renderToTree } from "./renderer.ts";
+import type { Effect } from "./renderer.ts";
 import { RowCache } from "./row-cache.ts";
 import type { Models, TableDefinition } from "./schema.ts";
 import { decodeRow, quoteIdentifier, buildSelect } from "./sql.ts";
@@ -40,8 +43,16 @@ export interface TransactionHandle {
   write(element: ReactNode): WriteResult;
 }
 
-/** Interrupts a transaction whose files are not in storage yet. */
-class UploadRequired extends Error {}
+/** Interrupts a transaction that cannot be written yet. The reason is in its `Attempt`. */
+class Interruption extends Error {}
+
+interface Stage extends WriteResult {
+  /** Resolves when the next stage can be written, or `null` when this is the last one. */
+  resumed: Promise<void> | null;
+}
+
+/** Writes an element. With a `Progress`, it writes what is ready instead of waiting for all of it. */
+type WriteStage = (element: ReactNode, progress?: Progress) => Stage;
 
 /** One run of a transaction callback. */
 interface Attempt {
@@ -108,11 +119,11 @@ export class Database {
    * The callback must be synchronous and pure, because it runs again after files are uploaded or promises are resolved.
    */
   transaction<Result>(callback: (transaction: TransactionHandle) => Result): Promise<Result> {
-    return this.#runWithEffects(callback);
+    return this.#runWithEffects((write, now) => callback({ now, write: (element) => omitResumed(write(element)) }));
   }
 
   /** Runs effects and `onChange` after leaving the queue, because one that writes would otherwise wait for itself. */
-  async #runWithEffects<Result>(callback: (transaction: TransactionHandle) => Result): Promise<Result> {
+  async #runWithEffects<Result>(callback: (write: WriteStage, now: string) => Result): Promise<Result> {
     const { result, afterCommit } = await this.#enqueue(() => this.#run(callback, "COMMIT"));
     const calls = await Promise.allSettled(afterCommit.map(async (run) => run()));
     const failure = calls.find(({ status }) => status === "rejected");
@@ -120,16 +131,28 @@ export class Database {
     return result;
   }
 
-  /** Makes the database match an element, in one transaction. */
-  commit(element: ReactNode): Promise<WriteResult> {
-    return this.transaction(({ write }) => write(element));
+  /**
+   * Makes the database match an element, in one transaction.
+   * An element whose `<Suspense>` waits takes more: its fallback is committed first, and replaced once the content is there.
+   */
+  async commit(element: ReactNode): Promise<WriteResult> {
+    const progress = createProgress();
+    const total: WriteResult = { rows: [], statements: [] };
+    for (let stage = 0; stage <= MAX_SUSPENSIONS; stage++) {
+      const { rows, statements, resumed } = await this.#runWithEffects((write) => write(element, progress));
+      total.rows.push(...rows);
+      total.statements.push(...statements);
+      if (!resumed) return total;
+      await resumed;
+    }
+    throw createEndlessSuspensionError();
   }
 
-  /** Returns what `commit` would do, without keeping any of it. */
+  /** Returns what `commit` would do in the end, without keeping any of it. */
   plan(element: ReactNode): Promise<WriteResult> {
     return this.#enqueue(async () => {
-      const { result } = await this.#run(({ write }) => write(element), "ROLLBACK");
-      return result;
+      const { result } = await this.#run((write) => write(element), "ROLLBACK");
+      return omitResumed(result);
     });
   }
 
@@ -150,7 +173,7 @@ export class Database {
   }
 
   async #run<Result>(
-    callback: (transaction: TransactionHandle) => Result,
+    callback: (write: WriteStage, now: string) => Result,
     ending: "COMMIT" | "ROLLBACK",
   ): Promise<{ result: Result; afterCommit: Attempt["afterCommit"] }> {
     const now = this.#now().toISOString();
@@ -163,7 +186,7 @@ export class Database {
         const attempt: Attempt = { missingFiles: new Set(), resumed: null, afterCommit: [] };
         this.#connection.exec("BEGIN IMMEDIATE");
         try {
-          const result = callback({ now, write: (element) => this.#write(element, now, uploads, attempt) });
+          const result = callback((element, progress) => this.#write(element, now, uploads, attempt, progress), now);
           if (result instanceof Promise) {
             result.catch(() => {});
             throw new TypeError("A transaction callback must be synchronous.");
@@ -179,7 +202,7 @@ export class Database {
           if (this.#connection.isTransaction) this.#connection.exec("ROLLBACK");
         }
         if (attempt.resumed && ++suspensions > MAX_SUSPENSIONS) {
-          throw new Error("A component keeps waiting for new promises. Create promises outside components.");
+          throw createEndlessSuspensionError();
         }
         await attempt.resumed;
         await this.#upload(attempt.missingFiles, uploads);
@@ -196,23 +219,23 @@ export class Database {
     now: string,
     uploads: ReadonlyMap<Blob, StoredFile>,
     attempt: Attempt,
-  ): WriteResult {
+    progress?: Progress,
+  ): Stage {
     const cache = new RowCache(this.#connection, this.#tables);
     const provided = createElement(TransactionContext, { value: { cache, now } }, element);
-    let tree: RenderedTree;
-    try {
-      tree = renderToTree(provided);
-    } catch (error) {
-      if (error instanceof Suspended) attempt.resumed = error.resumed;
-      throw error;
+    const { root, resumed, layoutEffects, passiveEffects } = renderToTree(provided);
+    if (resumed && !(progress && canShowFallbacks(root))) {
+      attempt.resumed = resumed;
+      throw new Interruption();
     }
-    const files = collectFiles(tree.nodes);
-    const secondTree = renderToTree(provided);
-    const secondFiles = collectFiles(secondTree.nodes);
+
+    const { root: secondRoot } = renderToTree(provided);
+    const files = collectFiles([root]);
+    const secondFiles = collectFiles([secondRoot]);
     if (
       files.length !== secondFiles.length ||
       files.some((file, index) => file !== secondFiles[index]) ||
-      !isEqual(omitHandlers(tree.nodes), omitHandlers(secondTree.nodes))
+      !isEqual(omitHandlers([root]), omitHandlers([secondRoot]))
     ) {
       throw new Error("Two renders of the same element produced different rows. Use useNow() instead of the clock and pass random values as props.");
     }
@@ -220,16 +243,18 @@ export class Database {
     for (const file of files) {
       if (!uploads.has(file)) attempt.missingFiles.add(file);
     }
-    if (attempt.missingFiles.size > 0) throw new UploadRequired();
+    if (attempt.missingFiles.size > 0) throw new Interruption();
 
-    const executor = new Executor(this.#connection, cache, uploads, now);
-    executor.execute(tree.nodes);
-    for (const runEffect of tree.layoutEffects) runEffect();
+    const earlierRegions = new Set(progress?.writtenRegions);
+    const isNew = ({ region }: Effect) => !earlierRegions.has(region);
+    const executor = new Executor(this.#connection, cache, uploads, now, progress ?? createProgress());
+    executor.execute(root);
+    for (const { run } of layoutEffects.filter(isNew)) run();
     attempt.afterCommit.push(
       ...executor.notifications.map(({ handler, row, previous }) => () => handler(row, previous)),
-      ...tree.passiveEffects,
+      ...passiveEffects.filter(isNew).map(({ run }) => run),
     );
-    return { rows: executor.rows, statements: executor.statements };
+    return { rows: executor.rows, statements: executor.statements, resumed };
   }
 
   async #upload(files: Set<Blob>, uploads: Map<Blob, StoredFile>): Promise<void> {
@@ -281,16 +306,35 @@ function isInterrupted({ missingFiles, resumed }: Attempt): boolean {
   return missingFiles.size > 0 || resumed !== null;
 }
 
+/** `<Transaction>` promises all or nothing, so nothing inside of it can be written ahead of the rest. */
+function canShowFallbacks({ isPending, children }: { isPending: boolean; children: TreeNode[] }): boolean {
+  return !isPending && !hasPendingTransaction(children);
+}
+
+function hasPendingTransaction(nodes: TreeNode[]): boolean {
+  return nodes.some(({ type, children }) =>
+    type === "db-transaction" ? hasPending(children) : hasPendingTransaction(children),
+  );
+}
+
+function omitResumed({ rows, statements }: Stage): WriteResult {
+  return { rows, statements };
+}
+
+function createEndlessSuspensionError(): Error {
+  return new Error("A component keeps waiting for new promises. Create promises outside components.");
+}
+
 /** Handlers written inline are new functions in every render, which says nothing about the rows. */
-function omitHandlers(nodes: HostNode[]): object[] {
+function omitHandlers(nodes: TreeNode[]): object[] {
   return nodes.map((node) => ({
     ...node,
-    props: { ...node.props, onChange: undefined },
+    ...(node.type !== "suspense" && { props: { ...node.props, onChange: undefined } }),
     children: omitHandlers(node.children),
   }));
 }
 
-function collectFiles(nodes: HostNode[]): Blob[] {
+function collectFiles(nodes: TreeNode[]): Blob[] {
   return nodes.flatMap((node) => [
     ...(node.type === "db-row" ? Object.values(node.props.values).filter((value) => value instanceof Blob) : []),
     ...collectFiles(node.children),

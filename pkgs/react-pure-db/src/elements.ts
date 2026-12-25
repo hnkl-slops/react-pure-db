@@ -20,9 +20,30 @@ export type HostNode = {
     props: HostProps[Type];
     /** The mode of the `<Activity>` around the element, or `null` outside of one. */
     mode: ActivityMode | null;
-    children: HostNode[];
+    /** Stays the same when the element is rendered again. */
+    path: string;
+    children: TreeNode[];
   };
 }[keyof HostProps];
+
+export interface SuspenseNode {
+  type: "suspense";
+  path: string;
+  /** Whether `children` are the fallback. */
+  isPending: boolean;
+  children: TreeNode[];
+}
+
+export type TreeNode = HostNode | SuspenseNode;
+
+/** Names what a `<Suspense>` currently shows. */
+export function getRegion({ path, isPending }: Pick<SuspenseNode, "path" | "isPending">): string {
+  return `${path}:${isPending ? "fallback" : "content"}`;
+}
+
+export function hasPending(nodes: TreeNode[]): boolean {
+  return nodes.some((node) => (node.type === "suspense" && node.isPending) || hasPending(node.children));
+}
 
 export interface CollectionProps<Row> {
   of: Model<Row>;

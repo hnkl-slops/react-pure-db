@@ -3,36 +3,29 @@ import type { ReactNode } from "react";
 import createReconciler from "react-reconciler";
 import type { Fiber, ReactContext } from "react-reconciler";
 import { ConcurrentRoot, DefaultEventPriority, NoEventPriority } from "react-reconciler/constants.js";
-import type { ActivityMode, HostNode, HostProps } from "./elements.ts";
-
-interface Parent {
-  children: HostNode[];
-}
+import { getRegion, hasPending } from "./elements.ts";
+import type { ActivityMode, HostNode, HostProps, SuspenseNode, TreeNode } from "./elements.ts";
 
 export interface RenderedTree {
-  nodes: HostNode[];
+  /** Stands for the whole element. It is pending when something waits outside of any `<Suspense>`. */
+  root: SuspenseNode;
+  /** Resolves when it is worth rendering again, or `null` when nothing waits. */
+  resumed: Promise<void> | null;
   /** Callbacks of `useLayoutEffect`, which belong before COMMIT. */
   layoutEffects: Effect[];
   /** Callbacks of `useEffect`, which belong after COMMIT. */
   passiveEffects: Effect[];
 }
 
-type Effect = () => unknown;
-
-interface Container extends Parent {
-  takeEffects: () => void;
-  onProgress: () => void;
+export interface Effect {
+  run: () => unknown;
+  /** The region of the `<Suspense>` around the component. */
+  region: string;
 }
 
-/** Interrupts a render that waits for a promise. */
-export class Suspended extends Error {
-  /** Resolves when it is worth rendering again. */
-  readonly resumed: Promise<void>;
-
-  constructor(resumed: Promise<void>) {
-    super("The render is waiting for a promise.");
-    this.resumed = resumed;
-  }
+interface Container {
+  takeEffects: () => void;
+  onProgress: () => void;
 }
 
 type HostType = keyof HostProps;
@@ -49,7 +42,7 @@ const HOST_TYPES = new Set<string>([
 let updatePriority: number = NoEventPriority;
 
 const reconciler = createReconciler<
-  HostType, ElementProps, Container, HostNode, never, never, never, never, never, HostNode,
+  HostType, ElementProps, Container, object, never, never, never, never, never, object,
   object, never, ReturnType<typeof setTimeout>, -1, null, null, never, never, never, never
 >({
   rendererPackageName: "react-pure-db",
@@ -63,27 +56,23 @@ const reconciler = createReconciler<
   supportsMicrotasks: false,
   bindToConsole: (method, args) => console[method as "error"].bind(console, ...args),
 
-  createInstance(...[type, props, , , fiber]) {
+  // Instances carry nothing, because the tree is read from React's own once it is complete.
+  createInstance(type) {
     if (!HOST_TYPES.has(type)) throw new Error(`<${type}> is not a table.`);
-    return { type, props: omitChildren(props), mode: findActivityMode(fiber), children: [] } as HostNode;
+    return {};
   },
   createTextInstance(text) {
     throw new Error(`Text "${text}" cannot be stored outside a column.`);
   },
-  appendInitialChild: append,
-  appendChild: append,
-  appendChildToContainer: append,
-  insertBefore: insert,
-  insertInContainerBefore: insert,
-  removeChild: remove,
-  removeChildFromContainer: remove,
-  clearContainer(container) {
-    container.children = [];
-  },
-  commitUpdate(...[instance, , , props]) {
-    instance.props = omitChildren(props);
-  },
-  // Hiding is written to the database from the mode of each node, so the tree itself does not change.
+  appendInitialChild() {},
+  appendChild() {},
+  appendChildToContainer() {},
+  insertBefore() {},
+  insertInContainerBefore() {},
+  removeChild() {},
+  removeChildFromContainer() {},
+  clearContainer() {},
+  commitUpdate() {},
   hideInstance() {},
   unhideInstance() {},
   hideTextInstance() {},
@@ -92,7 +81,7 @@ const reconciler = createReconciler<
   shouldSetTextContent: () => false,
   getRootHostContext: () => ({}),
   getChildHostContext: (parent) => parent,
-  getPublicInstance: (instance) => instance as HostNode,
+  getPublicInstance: (instance) => instance,
   prepareForCommit: () => null,
   resetAfterCommit(container) {
     container.takeEffects();
@@ -134,15 +123,14 @@ const reconciler = createReconciler<
   resetFormInstance() {},
 });
 
-/** Renders an element synchronously without running its effects. Throws `Suspended` when the result is incomplete. */
+/** Renders an element synchronously without running its effects. */
 export function renderToTree(element: ReactNode): RenderedTree {
   const layoutEffects: Effect[] = [];
   const passiveEffects: Effect[] = [];
   const container: Container = {
-    children: [],
     onProgress() {},
     // React switches to the new tree only after this call.
-    takeEffects: () => takeEffects(root.current.alternate, layoutEffects, passiveEffects),
+    takeEffects: () => takeEffects(root.current.alternate.child, "", "", layoutEffects, passiveEffects),
   };
   const errors: unknown[] = [];
   const root = reconciler.createContainer(
@@ -166,17 +154,18 @@ export function renderToTree(element: ReactNode): RenderedTree {
   renderHiddenWithSyncWork(root);
   reconciler.flushSyncWork();
   if (errors.length > 0) throw errors[0];
-  if (showsFallback(root.current)) {
-    throw new Suspended(
-      new Promise((resolve) => {
+
+  const [boundary] = buildNodes(root.current.child, "", null) as [SuspenseNode];
+  const resumed = hasPending([boundary])
+    ? new Promise<void>((resolve) => {
         container.onProgress = resolve;
-      }),
-    );
-  }
-  return { nodes: container.children, layoutEffects, passiveEffects };
+      })
+    : null;
+  return { root: boundary, resumed, layoutEffects, passiveEffects };
 }
 
 // The numbers below are React's own and may change with any version of react-reconciler.
+const HOST_COMPONENT_TAG = 5;
 const SUSPENSE_COMPONENT_TAG = 13;
 const ACTIVITY_COMPONENT_TAG = 31;
 const OFFSCREEN_COMPONENT_TAG = 22;
@@ -192,66 +181,74 @@ function renderHiddenWithSyncWork(root: { entangledLanes: number; entanglements:
   root.entanglements[SYNC_LANE_INDEX]! |= OFFSCREEN_LANE;
 }
 
-const skipEffect: Effect = () => undefined;
+function buildNodes(first: Fiber | null, parentPath: string, mode: ActivityMode | null): TreeNode[] {
+  const nodes: TreeNode[] = [];
+  for (let fiber = first; fiber; fiber = fiber.sibling) {
+    const path = extendPath(parentPath, fiber);
+    if (fiber.tag === HOST_COMPONENT_TAG) {
+      const children = buildNodes(fiber.child, path, mode);
+      nodes.push({ type: fiber.type, props: omitChildren(fiber.memoizedProps), mode, path, children } as HostNode);
+    } else if (fiber.tag === SUSPENSE_COMPONENT_TAG) {
+      const isPending = fiber.memoizedState !== null;
+      // The fallback follows the content, which React keeps in the tree while it is incomplete.
+      const shown = isPending ? fiber.child!.sibling : fiber.child;
+      const children = buildNodes(shown, getRegion({ path, isPending }), mode);
+      nodes.push({ type: "suspense", path, isPending, children });
+    } else if (fiber.tag === ACTIVITY_COMPONENT_TAG) {
+      // A hidden `<Activity>` hides everything inside it, including the visible ones.
+      const isHidden = mode === "hidden" || fiber.memoizedProps.mode === "hidden";
+      nodes.push(...buildNodes(fiber.child, path, isHidden ? "hidden" : "visible"));
+    } else {
+      nodes.push(...buildNodes(fiber.child, path, mode));
+    }
+  }
+  return nodes;
+}
+
+function extendPath(parentPath: string, { key, index }: Fiber): string {
+  return `${parentPath}/${key ?? index}`;
+}
+
+const skipEffect = () => undefined;
 
 interface HookEffect {
   tag: number;
-  create: Effect;
+  create: () => unknown;
   next: HookEffect;
 }
 
 /** Collects effects in the order React runs them, children first, and keeps React from running them itself. */
-function takeEffects(fiber: Fiber | null, layoutEffects: Effect[], passiveEffects: Effect[]): void {
-  if (!fiber) return;
-  const isHidden = fiber.tag === OFFSCREEN_COMPONENT_TAG && fiber.memoizedState !== null;
-  if (!isHidden) takeEffects(fiber.child, layoutEffects, passiveEffects);
-
-  const lastEffect: HookEffect | undefined = (fiber.updateQueue as { lastEffect?: HookEffect } | null)?.lastEffect;
-  let effect = lastEffect;
-  while (effect) {
-    effect = effect.next;
-    if (effect.create !== skipEffect && effect.tag & (LAYOUT_EFFECT | PASSIVE_EFFECT)) {
-      (effect.tag & LAYOUT_EFFECT ? layoutEffects : passiveEffects).push(effect.create);
-      // React runs effects inside Suspense regardless of whether they are marked as due.
-      effect.create = skipEffect;
+function takeEffects(
+  first: Fiber | null,
+  parentPath: string,
+  region: string,
+  layoutEffects: Effect[],
+  passiveEffects: Effect[],
+): void {
+  for (let fiber = first; fiber; fiber = fiber.sibling) {
+    if (fiber.tag === OFFSCREEN_COMPONENT_TAG && fiber.memoizedState !== null) continue;
+    const path = extendPath(parentPath, fiber);
+    if (fiber.tag === SUSPENSE_COMPONENT_TAG) {
+      const inner = getRegion({ path, isPending: fiber.memoizedState !== null });
+      takeEffects(fiber.child, inner, inner, layoutEffects, passiveEffects);
+      continue;
     }
-    if (effect === lastEffect) break;
-  }
-  takeEffects(fiber.sibling, layoutEffects, passiveEffects);
-}
+    takeEffects(fiber.child, path, region, layoutEffects, passiveEffects);
 
-/** A hidden `<Activity>` hides everything inside it, including the visible ones. */
-function findActivityMode(fiber: Fiber): ActivityMode | null {
-  let mode: ActivityMode | null = null;
-  for (let ancestor = fiber.return; ancestor; ancestor = ancestor.return) {
-    if (ancestor.tag !== ACTIVITY_COMPONENT_TAG) continue;
-    if (ancestor.pendingProps.mode === "hidden") return "hidden";
-    mode = "visible";
+    const lastEffect: HookEffect | undefined = (fiber.updateQueue as { lastEffect?: HookEffect } | null)?.lastEffect;
+    let effect = lastEffect;
+    while (effect) {
+      effect = effect.next;
+      if (effect.create !== skipEffect && effect.tag & (LAYOUT_EFFECT | PASSIVE_EFFECT)) {
+        (effect.tag & LAYOUT_EFFECT ? layoutEffects : passiveEffects).push({ run: effect.create, region });
+        // React runs effects inside Suspense regardless of whether they are marked as due.
+        effect.create = skipEffect;
+      }
+      if (effect === lastEffect) break;
+    }
   }
-  return mode;
-}
-
-/** The host tree looks the same with a fallback in it, so only React's own tree can tell. */
-function showsFallback(fiber: Fiber | null): boolean {
-  if (!fiber) return false;
-  if (fiber.tag === SUSPENSE_COMPONENT_TAG && fiber.memoizedState !== null) return true;
-  return showsFallback(fiber.child) || showsFallback(fiber.sibling);
 }
 
 function omitChildren(props: ElementProps): HostProps[HostType] {
   return Object.fromEntries(Object.entries(props).filter(([name]) => name !== "children")) as HostProps[HostType];
-}
-
-function append(parent: Parent, child: HostNode): void {
-  remove(parent, child);
-  parent.children.push(child);
-}
-
-function insert(parent: Parent, child: HostNode, before: HostNode): void {
-  remove(parent, child);
-  parent.children.splice(parent.children.indexOf(before), 0, child);
-}
-
-function remove(parent: Parent, child: HostNode): void {
-  parent.children = parent.children.filter((candidate) => candidate !== child);
 }
