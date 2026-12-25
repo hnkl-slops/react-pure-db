@@ -1,5 +1,6 @@
 {
   "name": "example",
+  "description": "A todo app that keeps its data in the browser with react-pure-db.",
   "private": true,
   "license": "WTFPL",
   "type": "module",
