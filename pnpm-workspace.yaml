@@ -1,0 +1,12 @@
+packages:
+  - pkgs/*
+
+# Next.js keeps a package external only if it really lives in node_modules, so example gets a copy instead of a symlink.
+syncInjectedDepsAfterScripts:
+  - build
+# Without this, pnpm turns the copy back into a symlink.
+dedupeInjectedDeps: false
+
+allowBuilds:
+  # The binary comes from an optional dependency, so the script is not needed.
+  esbuild: false

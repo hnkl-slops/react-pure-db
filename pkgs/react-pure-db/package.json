@@ -1,0 +1,59 @@
+{
+  "name": "react-pure-db",
+  "version": "0.1.0",
+  "private": true,
+  "license": "WTFPL",
+  "description": "Your database is just another host environment.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "react-pure-db": "./bin/react-pure-db.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    }
+  },
+  "files": [
+    "bin",
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react-reconciler": "^0.34.0",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-reconciler": "^0.34.1",
+    "react": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "react": "^19.3.0",
+    "@sqlite.org/sqlite-wasm": "^3.54.0"
+  },
+  "peerDependenciesMeta": {
+    "@sqlite.org/sqlite-wasm": {
+      "optional": true
+    }
+  }
+}

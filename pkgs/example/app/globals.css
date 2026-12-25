@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-zen), "Hiragino Sans", sans-serif;
+  --color-side: light-dark(#f1f2f7, #131027);
+  --color-surface: light-dark(#ffffff, #19152f);
+  --color-raised: light-dark(#ffffff, #231e42);
+  --color-ink: light-dark(#1b1733, #eceaf7);
+  --color-quiet: light-dark(#656082, #a39ec2);
+  --color-line: light-dark(#e2e4ee, #302a54);
+  --color-accent: light-dark(#3846e0, #98a2ff);
+  --color-solid: #3846e0;
+  --color-high: light-dark(#c4203e, #ff8a9b);
+  --color-medium: light-dark(#a85b00, #ffbd66);
+  --shadow-raised: 0 0 0 1px light-dark(rgb(27 23 51 / 0.07), rgb(255 255 255 / 0.09)), 0 12px 32px -8px rgb(12 8 40 / 0.28);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::backdrop {
+      animation-duration: 0s !important;
+      transition-duration: 0s !important;
+      transition-delay: 0s !important;
+    }
+  }
+}
+
+/* The hue comes from `--hue`, so every tag and list color shares one lightness and stays readable. */
+@utility hue-surface {
+  background: light-dark(oklch(0.94 0.045 var(--hue)), oklch(0.34 0.075 var(--hue)));
+  color: light-dark(oklch(0.42 0.13 var(--hue)), oklch(0.89 0.07 var(--hue)));
+}
+
+@utility hue-dot {
+  background: light-dark(oklch(0.62 0.18 var(--hue)), oklch(0.74 0.14 var(--hue)));
+}

@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "react",
+    "nextjs",
+    "vitest"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": [
+      "error",
+      {
+        "allow": [
+          "**/*.css",
+          "**/dist/cli.js"
+        ]
+      }
+    ]
+  },
+  "ignorePatterns": [
+    "**/dist",
+    "**/.next",
+    "**/next-env.d.ts",
+    "**/*.gen.d.ts"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "pkgs/example/db/browser-*.ts"
+      ],
+      "rules": {
+        "unicorn/require-post-message-target-origin": "off"
+      }
+    }
+  ]
+}

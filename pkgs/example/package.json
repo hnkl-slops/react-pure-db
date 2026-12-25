@@ -1,0 +1,39 @@
+{
+  "name": "example",
+  "private": true,
+  "license": "WTFPL",
+  "type": "module",
+  "scripts": {
+    "generate": "react-pure-db generate db/models.tsx db/rows.gen.d.ts",
+    "dev": "pnpm generate && next dev -H localhost",
+    "build": "pnpm generate && next build",
+    "start": "next start -H localhost",
+    "typecheck": "pnpm generate && next typegen && tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "lucide-react": "^1.96.0",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-pure-db": "workspace:*"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "dependenciesMeta": {
+    "react-pure-db": {
+      "injected": true
+    }
+  }
+}
