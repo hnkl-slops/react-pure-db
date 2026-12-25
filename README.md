@@ -6,6 +6,10 @@
 
 <h1 align="center">react-pure-db</h1>
 
+<p align="center">
+  <a href="https://react-pure-db.vercel.app/">デモ</a>
+</p>
+
 【たぶん世界初】Reactを使ってデータベースを操作するライブラリ
 
 JSXで書いた内容とデータベースの中身を比べて、必要な`INSERT`、`UPDATE`、`DELETE`だけを実行します。
@@ -423,7 +427,7 @@ await db.commit(<models.List name="買い物" />);
 - 同じDBを開けるのは、1つのタブだけです。2つ目のタブではエラーになります。
 - ブラウザがデータを消すことがあります。消されたくないときは`navigator.storage.persist()`を呼んでください。
 
-Workerと画面をつなぐコードは、[サンプルアプリ](#サンプルアプリ)の`pkgs/example/db/browser-worker.ts`と`browser-client.ts`にあります。
+Workerと画面をつなぐコードは、[サンプルアプリ](#サンプルアプリ)を参考にしてください。
 
 ## 差分更新の仕組み
 
@@ -460,22 +464,25 @@ INSERT INTO "todos" ("title", "list_id") VALUES ('パン', 1);
 
 ## サンプルアプリ
 
-`pkgs/example`に、react-pure-dbで作ったTODOアプリがあります。pnpmが必要です。
+react-pure-dbで作ったTODOアプリを、[デモ](https://react-pure-db.vercel.app/)で試せます。データは使っているブラウザの中だけに保存します。
+
+- 「SQL履歴」に、操作ごとに実行したSQLが出ます。
+- 削除したタスクは「ゴミ箱」に入ります。[論理削除](#論理削除する)を使っています。
+
+コードは`pkgs/example`にあります。
+
+- `db/transactions.tsx`: DBに書き込むコンポーネント
+- `db/browser-worker.ts`: ブラウザの中でDBを開くWorker
+- `db/browser-client.ts`: 画面からWorkerを呼ぶ関数
+
+手元で動かすときは、pnpmを使います。
 
 ```bash
 pnpm install
-```
-
-```bash
 pnpm dev
 ```
 
-http://localhost:3000 を開いてタスクを操作すると、実行されたSQLを左下の「SQL履歴」で確認できます。
-DBに書き込むコンポーネントは`pkgs/example/db/transactions.tsx`にあります。
-
-データはブラウザの中に保存します。左下の「サーバー」を選ぶと、Node.jsのSQLiteに保存します。書き込みのコードはどちらも同じです。
-
-削除したタスクは「ゴミ箱」に入ります。[論理削除](#論理削除する)の書き方は、同じファイルの`TrashTodos`と`RestoreTodos`を参照してください。
+http://localhost:3000 で開きます。手元では、保存先に「サーバー」も選べます。Node.jsのSQLiteに保存します。
 
 ## 開発
 
